@@ -58,6 +58,8 @@ class SourceSnapshot:
     # from this key, not from track identity: the same song can start twice
     # in a row (e.g. an MPD queue entry repeated) without metadata changing.
     song_key: str | None = None
+    # Monotonic time of the position measurement, where available.
+    observed_ms: int | None = None
 
 
 @runtime_checkable

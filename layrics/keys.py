@@ -176,7 +176,7 @@ class KeyManager:
         self.register("R", lambda ev: self._app.reset_drag())
 
     def _reset_lyrics_delay(self, ev) -> None:
-        """Reset the lyrics delay and re-align to the player's position."""
+        """Reset the saved lyrics delay to zero."""
         if self._app.reset_lyrics_delay():
             logger.info("lyrics delay reset")
         else:

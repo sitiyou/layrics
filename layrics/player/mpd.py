@@ -25,6 +25,7 @@ import logging
 import os
 import socket
 import threading
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -443,7 +444,9 @@ class MPDSource(PlayerSource):
     def snapshot(self) -> SourceSnapshot:
         try:
             conn = self._get_conn()
+            before = time.monotonic_ns()
             st = conn.command("status")
+            observed_ms = (before + time.monotonic_ns()) // 2_000_000
         except MpdUnavailable as e:
             self._conn = None
             raise PlayerUnavailable(str(e)) from e
@@ -484,6 +487,7 @@ class MPDSource(PlayerSource):
             position_us=position_us,
             track=self._last_meta,
             song_key=song_id,
+            observed_ms=observed_ms,
         )
 
     @staticmethod

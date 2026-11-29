@@ -66,6 +66,11 @@ def make_app(sources: dict[str, FakeSource]) -> LayricsApp:
     app._last_position_us = 0
     app._fetch_gen = 0
     app._lyrics_delay_ms = 0
+    app._player_epoch_ms = None
+    app._last_song_key = None
+    app._sample_after_ms = None
+    app._clock_samples = []
+    app._sample_timer = None
     app.ctrl = FakeCtrl()
     app.fetched: list[str] = []
 
@@ -274,5 +279,55 @@ def test_track_change_clears_before_uncached_search_finishes():
         release.set()
         await asyncio.sleep(0)
         assert app.ctrl.ass == "new lyrics"
+
+    asyncio.run(run())
+
+
+def test_mpd_clock_converges_after_startup_and_seek(monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    async def run():
+        song = playing(track("song"))
+        mpd = FakeSource("mpd", song)
+        app = make_app({"mpd": mpd})
+        monkeypatch.setattr(app, "_persist_lyrics_delay", lambda: None)
+        clock_base = 10_000
+
+        def observe(t, pos, **kwargs):
+            mpd._snapshot = replace(
+                song, observed_ms=clock_base + t, position_us=pos * 1000
+            )
+            app._sync(**kwargs)
+
+        for start_pos in (0, 480):
+            observe(0, start_pos)
+            for t in range(53, 1650, 53):
+                observe(t, ((t + 500) // 100) * 100)
+            assert app._sample_after_ms is None
+            assert abs(app._player_epoch_ms - (clock_base - 450)) < 20
+
+            # Reloading lyrics and changing delay must not query a new MPD position.
+            with monkeypatch.context() as patch:
+                patch.setattr(mpd, "snapshot", Mock(side_effect=AssertionError))
+                cache = Mock()
+                cache.get_lyrics_delay.return_value = 75
+                patch.setattr(main, "SongCache", Mock(return_value=cache))
+                epoch = app._player_epoch_ms
+                app._restore_lyrics_delay("song", "id", "source")
+                app.adjust_lyrics_delay(50)
+                assert app.ctrl.state.start_time_ms == epoch + 125
+                assert app.reset_lyrics_delay()
+                assert app.ctrl.state.start_time_ms == epoch
+
+            # A small seek arrives as an MPD player event, below the 500 ms cutoff.
+            observe(1700, 1950, mpd_event=True)
+            for t in range(1753, 3350, 53):
+                observe(t, ((t + 250) // 100) * 100)
+            assert abs(app._player_epoch_ms - (clock_base - 200)) < 20
+            mpd._snapshot = stopped()
+            app._sync()
+            assert app._sample_timer is None
+            clock_base += 5000
 
     asyncio.run(run())

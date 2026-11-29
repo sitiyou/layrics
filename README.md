@@ -170,10 +170,10 @@ layctl ass-get
 |---|---|
 | `Z` | 歌词推迟 100ms |
 | `X` | 歌词提前 100ms |
-| `C` | 重置延迟（重新对齐播放器当前位置） |
+| `C` | 将歌曲延迟归零 |
 | `R` | 复位拖拽偏移 |
 
-> 延迟按歌曲保存，再次播放同一首歌时自动恢复，且 seek / 暂停 / 播放切换后保持。
+> 延迟按歌曲保存，再次播放同一首歌时自动恢复，且 seek / 暂停 / 播放切换后保持。直连 MPD 时，开播、恢复或跳转后会短暂采样播放进度，用稳定区间的中位数校准字幕时钟。调整或恢复歌曲延迟只平移字幕时间线。
 
 仅当指针悬停在歌词区域时按键才生效，移出歌词区域后按键恢复正常。
 
@@ -408,10 +408,10 @@ layctl ass-get
 |---|---|
 | `Z` | delay lyrics by 100ms |
 | `X` | advance lyrics by 100ms |
-| `C` | reset the delay (re-align to the player's position) |
+| `C` | reset the saved song delay to zero |
 | `R` | reset the drag offset |
 
-> The delay is saved per song and restored when the song plays again, and survives seeking / pausing / play-pause switching.
+> The delay is saved per song and restored when the song plays again, and survives seeking / pausing / play-pause switching. With native MPD, layrics briefly samples the running position after playback starts, resumes or seeks and calibrates the overlay from the median of a stable window. Changing or restoring a song delay only shifts the overlay timeline.
 
 The keys only apply while the pointer hovers the lyrics; they return to normal after the pointer leaves.
 

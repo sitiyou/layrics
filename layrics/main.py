@@ -39,6 +39,7 @@ import sys
 import time
 from dataclasses import asdict
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 from asslayer import ApplicationController
@@ -137,6 +138,15 @@ def _parse_bool(raw: str) -> bool | None:
     raise ValueError(f"invalid boolean: {raw!r}")
 
 
+# MPD may submit several hundred milliseconds of PCM during startup, then
+# advance in chunks. Take the median over several such steps at normal speed.
+MPD_SAMPLE_INTERVAL = 0.053
+MPD_SETTLE_MS = 300
+MPD_WINDOW_MS = 1000
+MPD_RATE_TOLERANCE_MS = 100
+MPD_FAST_SAMPLE_LIMIT_MS = 4000
+
+
 class LayricsApp:
     """Orchestrates overlay, playback source, lyric fetching, and IPC."""
 
@@ -171,6 +181,11 @@ class LayricsApp:
         self._fetch_gen: int = 0
         self._pending_bindings: dict[str, object] = {}
         self._lyrics_delay_ms: int = 0
+        self._player_epoch_ms: int | None = None
+        self._last_song_key: str | None = None
+        self._sample_after_ms: int | None = None
+        self._clock_samples: list[tuple[int, int]] = []
+        self._sample_timer: asyncio.TimerHandle | None = None
 
     @property
     def current_track(self) -> TrackMeta | None:
@@ -203,7 +218,7 @@ class LayricsApp:
                     "Loading a Hook requires asslayer with libplacebo support"
                 )
             self.ctrl.set_hook_input(source.read_bytes())
-            self._sync_with_delay()
+            self._apply_lyrics_delay()
         else:
             self.ctrl.set_ass_input(source.read_text(encoding="utf-8"))
         self._fetch_gen += 1
@@ -515,6 +530,9 @@ class LayricsApp:
 
     def _reset_track_state(self, clear_screen: bool) -> None:
         """Forget the current song; optionally blank the overlay."""
+        self._stop_sampling()
+        self._player_epoch_ms = None
+        self._last_song_key = None
         self._last_track = None
         self._last_track_key = None
         self._last_state = None
@@ -527,7 +545,7 @@ class LayricsApp:
     def _on_source_signal(self, monitor) -> None:
         """A change event arrived on a monitor fd: reconcile once."""
         monitor.read_events()
-        self._sync()
+        self._sync(mpd_event=monitor is self._monitors.get("mpd"))
 
     def _collect_snapshots(self) -> tuple[dict[str, SourceSnapshot], set[str]]:
         """Snapshot every attached source; drop the MPRIS ones that died."""
@@ -556,7 +574,7 @@ class LayricsApp:
                     self._detach_source(sid)
         return snaps, failed
 
-    def _sync(self) -> None:
+    def _sync(self, *, mpd_event: bool = False) -> None:
         """Pick the source to follow and apply its deltas to the overlay.
 
         Single reconciliation path used by both the 1s poller and the change
@@ -570,6 +588,8 @@ class LayricsApp:
 
         if active is None:
             if self._active_id in failed:
+                self._stop_sampling()
+                self._player_epoch_ms = None
                 self._last_state = None  # Rebase the clock on reconnection.
                 if not self.ctrl.state.paused:
                     self.ctrl.set_status(paused=True)
@@ -606,39 +626,99 @@ class LayricsApp:
             self._last_track_key = track_key
             self._last_track = track
             self._lyrics_delay_ms = 0
-            if track_key is None:
-                self._clear_lyrics()
-                return
-            logger.info("track changed: %s", track.title)
             self._clear_lyrics()
-            asyncio.get_event_loop().create_task(
-                self._auto_fetch_lyrics(track, self._fetch_gen)
+            if track_key is not None:
+                logger.info("track changed: %s", track.title)
+                asyncio.get_event_loop().create_task(
+                    self._auto_fetch_lyrics(track, self._fetch_gen)
+                )
+
+        now_ms = snap.observed_ms
+        if now_ms is None:
+            now_ms = time.monotonic_ns() // 1_000_000
+        epoch = now_ms - pos // 1000
+        paused = state is PlaybackState.PAUSED
+        transition = (
+            state is not self._last_state
+            or source_changed
+            or track_key != previous_key
+            or snap.song_key != self._last_song_key
+            or self._player_epoch_ms is None
+        )
+        jump = (
+            not paused
+            and self._sample_after_ms is None
+            and self._player_epoch_ms is not None
+            and abs(epoch - self._player_epoch_ms) > 500
+        )
+        if transition or jump or (paused and pos != self._last_position_us):
+            self._player_epoch_ms = epoch
+            self.ctrl.set_status(
+                paused=paused, start_time_ms=epoch + self._lyrics_delay_ms
             )
 
-        now_ms = int(time.monotonic() * 1000)
-        paused = state is PlaybackState.PAUSED
-        epoch = now_ms - pos // 1000 + self._lyrics_delay_ms
-        if state is not self._last_state or source_changed or track_key != previous_key:
-            self.ctrl.set_status(paused=paused, start_time_ms=epoch)
-        elif paused:
-            if pos != self._last_position_us:
-                self.ctrl.set_status(start_time_ms=epoch)
-        elif abs(epoch - self.ctrl.state.start_time_ms) > 500:
-            # Signals can arrive between polls. Compare against the running
-            # overlay clock regardless of how long ago we polled.
-            self.ctrl.set_status(start_time_ms=epoch)
+        if active == "mpd" and not paused:
+            # idle player also covers small seeks and replay of the same queue entry.
+            if transition or jump or mpd_event:
+                self._sample_after_ms = now_ms + MPD_SETTLE_MS
+                self._clock_samples.clear()
+            if self._sample_after_ms is not None:
+                self._sample_mpd_clock(now_ms, epoch)
+        else:
+            self._stop_sampling()
         self._last_state = state
         self._last_position_us = pos
+        self._last_song_key = snap.song_key
+
+    def _stop_sampling(self) -> None:
+        if self._sample_timer is not None:
+            self._sample_timer.cancel()
+            self._sample_timer = None
+        self._sample_after_ms = None
+        self._clock_samples.clear()
+
+    def _sample_tick(self) -> None:
+        self._sample_timer = None
+        self._sync()
+
+    def _sample_mpd_clock(self, now_ms: int, epoch: int) -> None:
+        samples = self._clock_samples
+        assert self._sample_after_ms is not None
+        if now_ms >= self._sample_after_ms and (
+            not samples or now_ms - samples[-1][0] >= 40
+        ):
+            samples.append((now_ms, epoch))
+            if len(samples) >= 6 and now_ms - samples[0][0] >= MPD_WINDOW_MS:
+                middle = (now_ms + samples[0][0]) // 2
+                early = [e for t, e in samples if t < middle]
+                late = [e for t, e in samples if t >= middle]
+                # At 1x, wall time minus song time has no long-term slope.
+                if min(len(early), len(late)) >= 3 and (
+                    abs(median(early) - median(late)) <= MPD_RATE_TOLERANCE_MS
+                ):
+                    self._player_epoch_ms = round(median(e for _, e in samples))
+                    self._apply_lyrics_delay()
+                    self._stop_sampling()
+                    return
+                samples.clear()
+        # A stalled stream can settle later using the ordinary 1 s poller.
+        if (
+            self._sample_timer is None
+            and now_ms - self._sample_after_ms < MPD_FAST_SAMPLE_LIMIT_MS
+        ):
+            self._sample_timer = asyncio.get_running_loop().call_later(
+                MPD_SAMPLE_INTERVAL, self._sample_tick
+            )
 
     def adjust_lyrics_delay(self, delta_ms: int) -> None:
         """Shift the lyrics timeline by delta_ms relative to the player."""
         self._lyrics_delay_ms += delta_ms
         self._persist_lyrics_delay()
-        self._sync_with_delay()
+        self._apply_lyrics_delay()
         logger.info("lyrics delay %+dms -> total %dms", delta_ms, self._lyrics_delay_ms)
 
     def reset_lyrics_delay(self) -> bool:
-        """Reset the lyrics delay and re-align to the player position.
+        """Reset the lyrics delay on the existing playback clock.
 
         Returns False while paused or when no source is selected.
         """
@@ -646,7 +726,7 @@ class LayricsApp:
             return False
         self._lyrics_delay_ms = 0
         self._persist_lyrics_delay()
-        self._sync_with_delay()
+        self._apply_lyrics_delay()
         logger.info("lyrics delay reset")
         return True
 
@@ -671,24 +751,15 @@ class LayricsApp:
         self._lyrics_delay_ms = delay if delay is not None else 0
         if delay:
             logger.info("lyrics delay restored: %+dms (%s)", delay, key)
-        self._sync_with_delay()
+        self._apply_lyrics_delay()
 
-    def _sync_with_delay(self) -> bool:
-        """Set start_time_ms = now - pos + lyrics_delay_ms.
-
-        Returns False when no source is selected or its position is
-        unavailable.
-        """
-        source = self.player
-        if source is None:
-            return False
-        try:
-            pos = source.snapshot().position_us
-        except PlayerUnavailable:
-            return False
-        now_ms = int(time.monotonic() * 1000)
-        self.ctrl.set_status(start_time_ms=now_ms - pos // 1000 + self._lyrics_delay_ms)
-        return True
+    def _apply_lyrics_delay(self) -> None:
+        epoch = self._player_epoch_ms
+        if epoch is None:
+            return
+        if self._last_state is PlaybackState.PAUSED:
+            epoch = time.monotonic_ns() // 1_000_000 - self._last_position_us // 1000
+        self.ctrl.set_status(start_time_ms=epoch + self._lyrics_delay_ms)
 
     # ── Lyric search (LDDC) ──────────────────────────────────────
 
@@ -1109,6 +1180,7 @@ class LayricsApp:
             await self._server.wait_closed()
 
     def cleanup(self):
+        self._stop_sampling()
         self._tray.stop()
         for source_id in list(self._sources):
             self._detach_source(source_id)
