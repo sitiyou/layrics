@@ -100,8 +100,8 @@ encoding = 1
 primary = ["orig"]
 secondary = ["ts"]
 
-# gradient-outline：有逐字时间时使用 Hook；不支持 Hook 的引擎使用原生 ASS。
-# default：原生 ASS；kara-templater：光晕 ASS。
+# gradient-outline：有逐字时间时使用 kara-templater 2.0 Hook；不支持 Hook 的引擎使用原生 ASS。
+# default：原生 ASS。
 [assprovider]
 provider = "gradient-outline"
 
@@ -113,26 +113,6 @@ secondary = true
 # 每个 provider 的设置继承自 assprovider.default，可按需覆盖
 [assprovider.gradient-outline]
 # line_mode = "double"
-
-[assprovider.kara-templater]
-
-# Built-in karaoke template effects
-[assprovider.kara-templater.template]
-spacing = 5
-bord = 5
-bord_furi = 3
-fade_in_ms = 800
-fade_out_ms = 200
-blur = 3
-blur_scale = 1.5
-clip_size = 24
-base_outline_color = "222222"
-overlay_outline_color = "EFEFEF"
-# overlay_color = "FCDD1C"
-# Glow colours follow overlay_color unless overridden
-# overlay_blur_color = "FFEC77"
-# base_blur_color = "6A719E"
-ruby_offset = "+10"
 
 # layctl dmenu 使用的菜单程序
 # 可带参数，如 "rofi -dmenu"、"fuzzel --dmenu"、"bemenu"

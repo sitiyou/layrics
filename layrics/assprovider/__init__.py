@@ -16,11 +16,9 @@ from ._protocol import (
     register_ass_provider,
 )
 from ._style import BottomStyle
-from ._templater import KaraTemplaterProvider
 
 register_ass_provider(GradientOutlineProvider)
 register_ass_provider(DefaultProvider)
-register_ass_provider(KaraTemplaterProvider)
 
 __all__ = [
     "DEFAULT_PRIMARY",
@@ -33,7 +31,6 @@ __all__ = [
     "BottomStyle",
     "DefaultProvider",
     "GradientOutlineProvider",
-    "KaraTemplaterProvider",
     "Lyrics",
     "build_ass",
     "match_provider",

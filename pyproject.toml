@@ -17,7 +17,7 @@ dependencies = [
     "diskcache",
     "pyaes",
     "appdirs",
-    "kara-templater>=1.2.2,<2",
+    "kara-templater>=2.0.0,<3",
 ]
 
 [project.scripts]

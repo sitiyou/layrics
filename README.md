@@ -57,7 +57,7 @@ https://github.com/user-attachments/assets/6b443cf9-284a-4800-afc5-e7a7fb488092
 
 ### 安装
 
-layrics 使用 Python 3.14 或更新版本。源码安装会从 PyPI 安装 kara-templater 1.2.2 或更新的兼容版本。
+layrics 使用 Python 3.14 或更新版本。源码安装会从 PyPI 安装 kara-templater 2.0 或更新的兼容版本。
 
 ```bash
 # uv / pipx
@@ -205,16 +205,14 @@ uv pip install --python .venv/bin/python --reinstall --no-deps ../asslayer ../ka
 
 引擎缺少 Hook 输入时，逐字歌词自动使用原生 ASS 扫色。如果重新运行了 `uv sync`，请再执行上面的 `uv pip install`。播放逐字歌词时，日志中的 `Loaded libplacebo Hook` 表示引擎已载入 Hook。
 
-`layctl load song.hook` 可载入外部 Hook，`layctl fetch > lyrics.ass` 导出原生 ASS。逐行歌词、无时间轴提示和关闭扫色时均使用基础 ASS。逐字歌词导出到 ASS 时保留原生扫色。解锁后可按住可见的 Hook 歌词拖动。若要使用原版单层 ASS，可显式设置 `provider = "default"`；若要使用旧版光晕模板，可显式选择：
+`layctl load song.hook` 可载入外部 Hook，`layctl fetch > lyrics.ass` 导出原生 ASS。逐行歌词、无时间轴提示和关闭扫色时均使用基础 ASS。逐字歌词导出到 ASS 时保留原生扫色。解锁后可按住可见的 Hook 歌词拖动。若要始终使用单层原生 ASS，可显式设置：
 
 ```toml
 [assprovider]
-provider = "kara-templater"
+provider = "default"
 ```
 
-修改后重启 layrics。`kara-templater` 1.2.2 或更新的兼容版本随应用安装，支持单行和双行模式；非逐字歌词或关闭 `karaoke` 时使用普通 ASS 输出。
-逐词时间直接来自歌词源，排版使用 kara-templater 的结构化字词与注音接口。每个可见词或注音生成四条原生 ASS 事件，数量与音符时长无关。光晕模板包含四层光晕／轮廓、音节缩放脉冲和变速扫光；主色取主歌词的 `PrimaryColour`，光晕颜色自动派生。单行模式的副歌词配色沿用 `[style.secondary]`，字间距、描边和模糊按字号比例缩放，保留自身字体、字号及位置，不带动画。模板的 `spacing` 控制字间距，默认为 `5`。
-它继承 `[assprovider.default]` 的渲染设置，可在 `[assprovider.kara-templater]` 中覆盖；特效参数放在 `[assprovider.kara-templater.template]`。`layctl ass` 和右键菜单修改当前 provider 的设置。
+修改后重启 layrics。`gradient-outline` 使用 `kara-templater` 2.0 纯 Rust 单路径引擎编译独立 libplacebo Hook，支持单行（含副歌词）与双行交替模式，继承 `[assprovider.default]` 的渲染设置并可在 `[assprovider.gradient-outline]` 中覆盖。`layctl ass` 和右键菜单修改当前 provider 的设置。
 
 ## 环境变量
 
@@ -297,7 +295,7 @@ https://github.com/user-attachments/assets/6b443cf9-284a-4800-afc5-e7a7fb488092
 
 ### Install
 
-Layrics uses Python 3.14 or later. A source installation installs kara-templater 1.2.2 or a compatible newer release from PyPI.
+Layrics uses Python 3.14 or later. A source installation installs kara-templater 2.0 or a compatible newer release from PyPI.
 
 ```bash
 # uv / pipx
@@ -444,16 +442,14 @@ uv pip install --python .venv/bin/python --reinstall --no-deps ../asslayer ../ka
 
 An engine without Hook input uses native ASS karaoke for word-timed lyrics. After another `uv sync`, repeat the `uv pip install` step. During word-timed playback, the engine logs `Loaded libplacebo Hook` when the Hook loads successfully.
 
-Use `layctl load song.hook` to load an external Hook and `layctl fetch > lyrics.ass` to export native ASS. Line-timed lyrics, the untimed-lyrics hint and playback with karaoke disabled use the base ASS style. ASS exports preserve native karaoke timing for word-timed lyrics. Drag visible Hook lyrics while the overlay is unlocked. Set `provider = "default"` for the original single-layer plain ASS, or select the older glow template explicitly:
+Use `layctl load song.hook` to load an external Hook and `layctl fetch > lyrics.ass` to export native ASS. Line-timed lyrics, the untimed-lyrics hint and playback with karaoke disabled use the base ASS style. ASS exports preserve native karaoke timing for word-timed lyrics. Drag visible Hook lyrics while the overlay is unlocked. Set `provider = "default"` to always use single-layer plain ASS:
 
 ```toml
 [assprovider]
-provider = "kara-templater"
+provider = "default"
 ```
 
-Restart layrics after changing the provider. `kara-templater` 1.2.2 or a compatible newer version is installed with the application and supports single- and double-line modes. Non-word-timed lyrics, or disabling `karaoke`, use ordinary ASS output.
-Word clocks come directly from the lyric source. The provider uses kara-templater’s structured word and ruby layout and emits four native ASS events per visible word or reading, independent of note duration. The glow template combines four glow/outline layers, syllable scale pulses, and a variable-speed highlight sweep. Its main colour follows the primary lyric style's `PrimaryColour`, with glow colours derived automatically. In single-line mode, secondary lyrics use the colours from `[style.secondary]`, with spacing, border widths, and blur scaled to their font size. They retain their own font, size, and position, without animation. The template's `spacing` controls character spacing and defaults to `5`.
-It inherits rendering settings from `[assprovider.default]`; override them in `[assprovider.kara-templater]` and configure effects in `[assprovider.kara-templater.template]`. `layctl ass` and the context menu update the current provider's settings.
+Restart layrics after changing the provider. `gradient-outline` compiles standalone libplacebo Hooks with `kara-templater` 2.0's pure-Rust engine, supporting both single-line (with secondary translation) and alternating double-line modes. It inherits rendering settings from `[assprovider.default]` and can override them under `[assprovider.gradient-outline]`. `layctl ass` and the context menu update the current provider's settings.
 
 ## Environment Variables
 
